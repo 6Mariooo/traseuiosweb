@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Traseu">
+<title>Traseu Curier</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{color-scheme:light;--bg:#eef1f4;--fg:#17212b;--card:#fff;--road:#14508c;--sign:#ffcc1a}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#141a21;--fg:#e8edf2;--card:#1f2833;--road:#2b79c2}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{background:var(--road);color:#fff;padding:10px 14px;border-bottom:4px solid var(--sign)}
+header b{display:block;font-size:18px}
+main{flex:1;min-height:0;position:relative}
+section{position:absolute;inset:0;overflow:auto;padding:10px;visibility:hidden}
+section.on{visibility:visible}
+#map{position:absolute;inset:0}
+button,.btn{font:600 15px inherit;font-family:inherit;border:0;border-radius:8px;padding:12px;background:var(--road);color:#fff;text-align:center;text-decoration:none;display:block;width:100%}
+#next{position:absolute;z-index:999;left:10px;right:10px;bottom:22px;width:auto;background:var(--sign);color:#17212b;font-size:18px}
+textarea,input{width:100%;font:16px inherit;font-family:inherit;padding:10px;border-radius:8px;border:1px solid #8896a5;background:var(--card);color:var(--fg);margin-bottom:8px}
+textarea{height:45%}
+section button{margin-bottom:8px}
+li{background:var(--card);list-style:none;border-radius:8px;padding:10px;margin-bottom:8px}
+ol{padding:0;margin:0}
+.row{display:flex;gap:6px;margin-top:8px}
+.row>*{padding:8px;margin:0!important}
+.done{opacity:.55}
+nav{display:flex;gap:4px;padding:6px}
+.n{background:var(--road);color:#fff;border:2px solid #fff;border-radius:50%;text-align:center;line-height:24px;font-weight:700;font-size:12px}
+.n.x{background:var(--sign);color:#17212b;transform:scale(1.35)}
+.n.v{background:#777}
+</style>
+</head>
+<body>
+<header><b id="title">Traseu Curier</b><span id="sub">Adaugă adresele ca să începi.</span></header>
+<main>
+<section id="pmap"><div id="map"></div><a id="next" class="btn">Următoarea oprire în Waze</a></section>
+<section id="plist"><ol id="list"></ol></section>
+<section id="padd">
+<textarea id="input" placeholder="O adresă pe linie, cu oraș. Prima linie este punctul de plecare.&#10;Strada Lipscani 10, București"></textarea>
+<input id="file" type="file" accept=".txt,.csv">
+<button id="go">Optimizează traseul</button>
+<button id="clear">Traseu nou</button>
+</section>
+</main>
+<nav><button data-p="pmap">Hartă</button><button data-p="plist">Opriri</button><button data-p="padd">Adaugă</button></nav>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let route=load('route',[]),cache=load('geo',{}),seq=0,shape='';
+const map=L.map('map').setView([45.9,25],6);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap, OSRM'}).addTo(map);
+const road=L.layerGroup().addTo(map),pins=L.layerGroup().addTo(map);
+const waze=s=>`https://waze.com/ul?ll=${s.lat},${s.lng}&navigate=yes`;
+const nextStop=()=>route.find(s=>!s.done);
+function show(p){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==p));if(p=='pmap'){map.invalidateSize();fit()}}
+function fit(){if(route.length)map.fitBounds(route.map(s=>[s.lat,s.lng]),{padding:[30,30]})}
+function el(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
+function render(){
+  save('route',route);pins.clearLayers();$('list').textContent='';
+  const n=nextStop();
+  route.forEach((s,i)=>{
+    const mk=L.marker([s.lat,s.lng],{draggable:true,icon:L.divIcon({className:'n'+(s===n?' x':s.done?' v':''),html:i||'S',iconSize:[28,28]})}).addTo(pins);
+    const box=el('div'),a=el('a','Navighează cu Waze','btn');a.href=waze(s);a.style.color='#fff';
+    box.append(el('p',s.a),a);mk.bindPopup(box);
+    mk.on('dragend',()=>{const p=mk.getLatLng();s.lat=p.lat;s.lng=p.lng;cache[s.a]=[p.lat,p.lng];save('geo',cache);render()});
+    const li=el('li','',s.done?'done':''),row=el('div','','row');
+    li.append(el('div',(i||'Start')+'. '+s.a+(s.note?' ('+s.note+')':'')),row);
+    const w=el('a','Waze','btn');w.href=waze(s);
+    const btn=(t,f)=>{const b=el('button',t);b.onclick=()=>{f();render()};row.append(b)};
+    row.append(w);
+    btn(s.done?'Readu':'Urcă',()=>{if(s.done)s.done=false;else if(i>1)[route[i-1],route[i]]=[s,route[i-1]]});
+    btn('Notiță',()=>{const t=prompt('Notiță',s.note||'');if(t!==null)s.note=t});
+    btn('Șterge',()=>{route.splice(i,1);$('input').value=$('input').value.split('\n').filter(l=>l.trim()!=s.a).join('\n');save('input',$('input').value)});
+    $('list').append(li);
+  });
+  $('next').hidden=!n;
+  if(n)$('next').href=waze(n);
+  $('title').textContent=n?'Urmează: '+n.a:route.length?'Traseu terminat':'Traseu Curier';
+  streets();
+}
+async function streets(){
+  const pts=route.map(s=>[s.lat,s.lng]),key=JSON.stringify(pts);
+  if(key==shape)return;
+  shape=key;const id=++seq;road.clearLayers();
+  let km=0;
+  for(let i=0;i<pts.length-1;i+=49){
+    const part=pts.slice(i,i+50);
+    try{
+      const r=await fetch('https://router.project-osrm.org/route/v1/driving/'+part.map(p=>p[1]+','+p[0]).join(';')+'?overview=full&geometries=geojson');
+      const x=(await r.json()).routes[0];
+      if(id!=seq)return;
+      km+=x.distance/1000;
+      L.polyline(x.geometry.coordinates.map(c=>[c[1],c[0]]),{color:'#1d6fd1',weight:5}).addTo(road);
+      $('sub').textContent=route.length-1+' opriri, '+km.toFixed(1)+' km';
+    }catch(e){
+      if(id!=seq)return;
+      shape='';L.polyline(part,{color:'#888',dashArray:'6 8'}).addTo(road);
+    }
+    await wait(1100);
+    if(id!=seq)return;
+  }
+}
+const dist=(a,b)=>map.distance([a.lat,a.lng],[b.lat,b.lng]);
+function optimize(s){
+  for(let i=1;i<s.length-1;i++){
+    let best=i;
+    for(let j=i+1;j<s.length;j++)if(dist(s[i-1],s[j])<dist(s[i-1],s[best]))best=j;
+    [s[i],s[best]]=[s[best],s[i]];
+  }
+  for(let pass=0,better=true;better&&pass<50;pass++){
+    better=false;
+    for(let i=1;i<s.length-1;i++)for(let j=i+1;j<s.length;j++){
+      let d=dist(s[i-1],s[j])-dist(s[i-1],s[i]);
+      if(s[j+1])d+=dist(s[i],s[j+1])-dist(s[j],s[j+1]);
+      if(d<-1){s.splice(i,j-i+1,...s.slice(i,j+1).reverse());better=true}
+    }
+  }
+  return s;
+}
+async function find(a){
+  if(cache[a])return cache[a];
+  await wait(1100);
+  try{
+    const r=await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ro&q='+encodeURIComponent(a))).json();
+    if(r[0]){cache[a]=[+r[0].lat,+r[0].lon];save('geo',cache);return cache[a]}
+  }catch(e){}
+}
+$('go').onclick=async()=>{
+  const lines=[...new Set($('input').value.split('\n').map(l=>l.trim()).filter(Boolean))];
+  if(lines.length<2){alert('Introdu cel puțin 2 adrese.');return}
+  $('go').disabled=true;
+  const found=[],failed=[];
+  for(const [i,a] of lines.entries()){
+    $('sub').textContent='Caut adresa '+(i+1)+' din '+lines.length;
+    const c=await find(a),old=route.find(s=>s.a==a);
+    if(c)found.push({a,lat:c[0],lng:c[1],done:old?.done||false,note:old?.note||''});
+    else failed.push(a);
+  }
+  $('go').disabled=false;
+  if(found[0]?.a!=lines[0]){$('sub').textContent='Nu am găsit punctul de plecare.';return}
+  const start=found.shift();start.done=true;
+  const done=found.filter(s=>s.done),from=done.at(-1)||start;
+  const open=optimize([from,...found.filter(s=>!s.done)]).slice(1);
+  route=[start,...done,...open];
+  shape='';$('sub').textContent=route.length-1+' opriri';
+  render();show('pmap');
+  if(failed.length)alert('Negăsite, nu sunt în traseu:\n'+failed.join('\n'));
+};
+$('next').onclick=()=>{const n=nextStop();setTimeout(()=>{n.done=true;render()},500)};
+$('input').value=load('input','');
+$('input').oninput=()=>save('input',$('input').value);
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const t=(await f.text()).replace(/"/g,'').replace(/;/g,',');
+  $('input').value=($('input').value+'\n'+t).trim();save('input',$('input').value);e.target.value='';
+};
+$('clear').onclick=()=>{if(confirm('Ștergi traseul și lista?')){route=[];$('input').value='';save('input','');shape='';$('sub').textContent='Adaugă adresele ca să începi.';render()}};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.p));
+show(route.length?'pmap':'padd');render();
+</script>
+</body>
+</html>
